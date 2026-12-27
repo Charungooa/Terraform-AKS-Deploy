@@ -9,48 +9,18 @@ on:
 
     workflow_dispatch:
         inputs:
-          github_token:
-            description: 'Enter your GitHub token'
-            required: false
-            default: ''
-
           repo_name:
             description: 'Enter the name of the repository to create'
             required: false
             default: ''
-
-          secret_name:
-            description: 'Enter the name of the secret to create'
-            required: false
-            default: 'amit'
-
-          secret_value:
-            description: 'Enter the value of the secret to create'
-            required: false
-            default: ''
-
-          new_secret_value:
-            description: 'Enter the new value of the secret to update'
-            required: false
-            default: '123456789'
-            #sensitive: true
-
-          second_secret_name:
-            description: 'Enter the name of the second secret to create'
-            required: false
-            default: 'amit2'
 
           github_owner:
             description: 'Enter the GitHub owner name'
             required: false
             default: 'charungooa'
 
-          azure_credentials:
-            description: 'Enter the Azure credentials for Service Principal (optional; defaults to AZURE_CREDENTIALS secret)'
-            required: false
-            default: ''
-
-          # Optional overrides; if empty, values come from repo secrets (circled in GitHub UI)
+          # Optional overrides; if empty, values come from repo secrets.
+          # These are IDs, not secrets. The client secret and creds JSON inputs are gone with OIDC.
           azure_client_id:
             description: 'Azure Client ID (optional; defaults to AZURE_CLIENT_ID secret)'
             required: false
@@ -58,11 +28,6 @@ on:
 
           azure_client_object_id:
             description: 'Azure Client Object ID (optional; defaults to AZURE_CLIENT_OBJECT_ID secret)'
-            required: false
-            default: ''
-
-          azure_client_secret:
-            description: 'Azure Client Secret (optional; defaults to AZURE_CLIENT_SECRET secret)'
             required: false
             default: ''
 
@@ -94,29 +59,37 @@ on:
             - apply
            # destroy
 
+# OIDC: the job asks GitHub for a short-lived token and Azure trusts it
+# through a federated credential. No client secret is used to log in.
+permissions:
+  id-token: write   # request the GitHub OIDC token
+  contents: read    # actions/checkout
+  actions: read     # list and download the state artifact
+
 env:
   STATE_KEY: ${{ github.event.inputs.repo_name || 'default' }}
-  # Required for azurerm backend (terraform init) — service principal auth
+
+  # How Terraform logs in to Azure (azurerm backend): OIDC, no secret
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"   # read the state blob with Entra ID, not storage keys
   ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-  ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
   ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
   # Terraform input variables
-  TF_VAR_github_token: ${{ github.event.inputs.github_token || secrets.GH_TOKEN }}
+  TF_VAR_github_token: ${{ secrets.GH_TOKEN }}
   TF_VAR_repo_name: ${{ github.event.inputs.repo_name || 'my_test_repo2' }}
-  TF_VAR_secret_name: ${{ github.event.inputs.secret_name || 'amit' }}
-  TF_VAR_secret_value: ${{ github.event.inputs.secret_value || '' }}
-  TF_VAR_new_secret_value: ${{ github.event.inputs.new_secret_value || '123456789' }}
-  TF_VAR_second_secret_name: ${{ github.event.inputs.second_secret_name || 'amit2' }}
   TF_VAR_github_owner: ${{ github.event.inputs.github_owner || 'charungooa' }}
-  TF_VAR_azure_credentials: ${{ github.event.inputs.azure_credentials || secrets.AZURE_CREDENTIALS }}
-  # Circled Azure secrets → created in the new repo by Terraform
+  TF_VAR_file_name: ${{ github.event.inputs.file_name || '.github/workflows/cicd.yaml' }}
+
+  # Values Terraform writes into the new repo
   TF_VAR_azure_client_id: ${{ github.event.inputs.azure_client_id || secrets.AZURE_CLIENT_ID }}
   TF_VAR_azure_client_object_id: ${{ github.event.inputs.azure_client_object_id || secrets.AZURE_CLIENT_OBJECT_ID }}
-  TF_VAR_azure_client_secret: ${{ github.event.inputs.azure_client_secret || secrets.AZURE_CLIENT_SECRET }}
   TF_VAR_azure_tenant_id: ${{ github.event.inputs.azure_tenant_id || secrets.AZURE_TENANT_ID }}
   TF_VAR_azure_subscription_id: ${{ github.event.inputs.azure_subscription_id || secrets.AZURE_SUBSCRIPTION_ID }}
-  TF_VAR_file_name: ${{ github.event.inputs.file_name || '.github/workflows/cicd.yaml' }}
+  # TODO: variable.tf still requires azure_client_secret (no default) and main.tf still
+  # writes it into the new repo. Remove this line together with that Terraform change.
+  TF_VAR_azure_client_secret: ${{ secrets.AZURE_CLIENT_SECRET }}
 
 jobs:
   create_repository:
@@ -129,10 +102,12 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Azure Login
-        uses: azure/login@v2
+      - name: Azure Login (OIDC)
+        uses: azure/login@v3
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v1
