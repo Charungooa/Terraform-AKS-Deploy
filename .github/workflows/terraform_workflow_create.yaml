@@ -90,6 +90,9 @@ env:
   # TODO: variable.tf still requires azure_client_secret (no default) and main.tf still
   # writes it into the new repo. Remove this line together with that Terraform change.
   TF_VAR_azure_client_secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+  # Same reason: main.tf only creates AZURE_CREDENTIALS in the new repo when this is set,
+  # and the workflow it generates still logs in with it. Keep until both move to OIDC.
+  TF_VAR_azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}
 
 jobs:
   create_repository:
